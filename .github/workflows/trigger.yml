@@ -5,13 +5,32 @@ on:
     - cron: "44 23 * * *"   # 北京 07:00
     - cron: "11 8 * * *"    # 北京 12:00
     - cron: "33 14 * * *"   # 北京 23:30
-    - cron: "0 16 1 * *"    # 每月1号保活空提交（防60天休眠）
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   trigger:
     runs-on: ubuntu-latest
     steps:
+      - name: Keepalive (self-healing)
+        run: |
+          LAST=$(curl -sf -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            "https://api.github.com/repos/${{ github.repository }}/commits?per_page=1" \
+            | jq -r '.[0].commit.committer.date')
+          AGE=$(( ( $(date -u +%s) - $(date -u -d "$LAST" +%s) ) / 86400 ))
+          echo "最后 commit: $LAST（$AGE 天前）"
+          if [ "$AGE" -ge 20 ]; then
+            git clone -q "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" repo
+            cd repo
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive: auto $(date -u +%F)"
+            git push -q
+            echo "已空提交保活"
+          fi
+
       - name: Wake up private WorkBuddy-Daily
         run: |
           BRANCH=$(curl -sf -H "Authorization: Bearer ${{ secrets.WB_PAT }}" \
@@ -24,13 +43,3 @@ jobs:
             -d "{\"ref\":\"$BRANCH\"}")
           echo "dispatch HTTP $CODE (204=成功)"
           test "$CODE" = "204"
-
-      - name: Monthly keepalive
-        if: github.event.schedule == '0 16 1 * *'
-        run: |
-          git clone -q https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }} repo
-          cd repo
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit --allow-empty -m "keepalive"
-          git push -q
